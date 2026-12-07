@@ -18,35 +18,38 @@
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 
-  --background: #07101e;
-  --background-atmosphere: radial-gradient(ellipse 95% 85% at 62% 32%, #132a4e 0%, #09162b 56%, #050b16 100%);
+  /* 2.0: flat, layered surfaces. The glass names stay so every screen picks up the new look. */
+  --background: #070d18;
+  --background-atmosphere: none;
 
-  --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.015) 100%), rgba(11, 20, 36, 0.64);
-  --glass-strong: linear-gradient(180deg, rgba(255, 255, 255, 0.065) 0%, rgba(255, 255, 255, 0.02) 100%), rgba(10, 19, 34, 0.74);
-  --glass-menu: linear-gradient(180deg, rgba(255, 255, 255, 0.075) 0%, rgba(255, 255, 255, 0.02) 100%), rgba(10, 19, 34, 0.9);
-  --glass-border: rgba(255, 255, 255, 0.16);
-  --glass-highlight: inset 0 1px 0 0 rgba(255, 255, 255, 0.18), inset 0 -1px 0 0 rgba(148, 194, 255, 0.06);
-  --glass-filter: blur(18px) saturate(135%);
+  --glass: #0b1526;
+  --glass-strong: #0d182b;
+  --glass-menu: #0f1b2f;
+  --glass-border: #1a2843;
+  /* A no-op shadow, not `none`: it is used inside box-shadow lists. */
+  --glass-highlight: 0 0 #0000;
+  --glass-filter: none;
 
-  --surface: rgba(14, 26, 46, 0.48);
-  --surface-hover: rgba(255, 255, 255, 0.08);
-  --surface-selected: rgba(59, 130, 246, 0.22);
-  --surface-interactive: rgba(255, 255, 255, 0.06);
+  --surface: #0b1526;
+  --surface-hover: #14233d;
+  --surface-selected: rgba(37, 99, 235, 0.18);
+  --surface-interactive: #0f1b2f;
 
-  --text: #f8fafc;
-  --text-secondary: #94a3b8;
-  --text-muted: #7c8ba1;
+  --text: #e6edf7;
+  --text-secondary: #9fb0c8;
+  --text-muted: #8193ad;
 
   --accent: #2563eb;
   --accent-hover: #3b82f6;
-  --accent-gradient: linear-gradient(135deg, #2563eb, #0284c7);
-  --accent-gradient-hover: linear-gradient(135deg, #3b82f6, #0ea5e9);
-  --accent-subtle: rgba(59, 130, 246, 0.16);
-  --accent-glow: rgba(37, 99, 235, 0.35);
+  --accent-text: #87a9f4;
+  --accent-gradient: #2563eb;
+  --accent-gradient-hover: #3b82f6;
+  --accent-subtle: rgba(37, 99, 235, 0.18);
+  --accent-glow: transparent;
 
-  --border: rgba(96, 165, 250, 0.12);
-  --border-subtle: rgba(255, 255, 255, 0.06);
-  --control-border: rgba(255, 255, 255, 0.14);
+  --border: #16233b;
+  --border-subtle: #131f35;
+  --control-border: #22324f;
 
   --success: #38bdf8;
   --ok: #34d399;
@@ -57,12 +60,13 @@
   --radius-small: 6px;
   --radius-control: 8px;
   --radius-medium: 12px;
-  --radius-panel: 20px;
+  --radius-panel: 12px;
   --radius-pill: 9999px;
 
-  --shadow-small: 0 2px 8px rgba(0, 0, 0, 0.28);
-  --shadow-medium: 0 8px 24px rgba(0, 0, 0, 0.38);
-  --shadow-large: 0 20px 50px rgba(0, 0, 0, 0.52);
+  /* Elevation only for what floats: menus, dialogs, the bulk bar. */
+  --shadow-small: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-medium: 0 8px 24px rgba(0, 0, 0, 0.4);
+  --shadow-large: 0 16px 40px rgba(0, 0, 0, 0.5);
 
   --space-1: 4px;
   --space-2: 8px;

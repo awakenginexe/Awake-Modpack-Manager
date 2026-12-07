@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
-import { ArrowRight, ArrowUpCircle, Boxes, CircleAlert, Copy, Ellipsis, Loader, Pencil, RefreshCw, Trash2, TriangleAlert, Download, FolderOpen, Gamepad2, Info, Layers, Lock, Play, Plus, Search, X } from '@lucide/vue';
+import { ArrowRight, ArrowUpCircle, CircleAlert, Copy, Ellipsis, Loader, Pencil, RefreshCw, Trash2, TriangleAlert, Download, FolderOpen, Gamepad2, Info, Lock, Play, Plus, Search, X } from '@lucide/vue';
 import type { InstanceSummary, LoaderKind, PackVersion, VersionCatalog } from '../backend/contract';
 import { confirmDialog, copyText, openMenu, promptDialog, separator, toast, type MenuItem } from '../ui/desktop';
 import Avatar from '../components/Avatar.vue';
@@ -62,6 +62,11 @@ const shown = computed(() => {
 });
 const statusKey: Record<InstanceSummary['status'], MessageKey> = { ready: 'statusReady', running: 'statusRunning', busy: 'statusBusy', broken: 'statusBroken', unknown: 'statusUnknown' };
 const statusTone: Record<InstanceSummary['status'], string> = { ready: 'ok', running: 'info', busy: 'warn', broken: 'error', unknown: '' };
+function metaLine(inst: InstanceSummary) {
+  const loader = inst.loader && (inst.loader.version ? `${loaderLabel(inst.loader.kind)} ${inst.loader.version}` : loaderLabel(inst.loader.kind));
+  const parts = [inst.minecraftVersion, loader].filter(Boolean);
+  return parts.length ? parts.join(' · ') : t('versionUnknown');
+}
 
 function manage(inst: InstanceSummary) {
   void session.selectInstance(inst.id); // Mods view shows its own loading state
@@ -301,56 +306,41 @@ async function create() {
     <ul v-else class="grid">
       <li v-for="(inst, i) in shown" :key="inst.id" class="card instance rise" :style="{ '--i': i }" :class="{ selected: inst.id === state.instanceId, picked: picked.has(inst.id), interactive: inst.manageable }" @contextmenu="openMenu($event, instanceMenu(inst))" @dblclick="inst.manageable && manage(inst)">
         <input v-if="owned(inst)" class="pick" type="checkbox" :checked="picked.has(inst.id)" :aria-label="t('selectRow', { name: inst.name })" @click.stop @change="togglePicked(inst.id)" @dblclick.stop />
-        <button class="icon-btn more" type="button" :aria-label="t('moreActions')" :title="t('moreActions')" @click.stop="openMenu($event, instanceMenu(inst))" @dblclick.stop><Ellipsis :size="18" /></button>
-        <div class="card-top">
-          <Avatar :name="inst.name" :src="inst.iconUrl" :size="52" />
-          <div class="card-copy">
-            <h2 :title="inst.name">{{ inst.name }}</h2>
-            <span class="badges">
-              <span class="badge" :class="statusTone[inst.status]"><span class="dot"></span>{{ t(statusKey[inst.status]) }}</span>
-              <span v-if="inst.shared" class="badge info" :title="t('shareBadgeHint')"><Pencil :size="12" />{{ t('shareBadge') }}</span>
-              <span v-if="inst.launcher?.identityStatus === 'conflict'" class="badge warn" :title="t('blockedConflict')"><TriangleAlert :size="12" />{{ t('identityConflict') }}</span>
+        <div class="card-body">
+          <div class="card-top">
+            <Avatar :name="inst.name" :src="inst.iconUrl" :size="44" />
+            <div class="card-copy">
+              <h2 :title="inst.name">{{ inst.name }}</h2>
+              <span class="card-meta" :title="!inst.minecraftVersion && !inst.loader ? t('versionUnknownHint') : undefined">{{ metaLine(inst) }}</span>
+            </div>
+            <span class="status" :class="statusTone[inst.status]"><span class="dot"></span>{{ t(statusKey[inst.status]) }}</span>
+          </div>
+          <div class="chips">
+            <span class="chip">{{ inst.modCount === undefined ? t('modsUnknown') : t('instanceMods', { count: formatNumber(inst.modCount) }) }}</span>
+            <span v-if="inst.pack" class="chip pack" :title="t('packLinked', { pack: inst.pack.packName, version: inst.pack.versionName, provider: inst.pack.provider })">
+              <ProviderLogo :provider="inst.pack.provider" :size="14" /><span class="ellipsis">{{ inst.pack.packName }} · {{ inst.pack.versionName }}</span>
             </span>
+            <button v-if="packUpdates[inst.id]" class="chip info chip-btn" type="button" :disabled="packUpdating === inst.id" :title="t('packUpdateTo', { version: packUpdates[inst.id]!.name })" @click.stop="updatePack(inst, packUpdates[inst.id]!)" @dblclick.stop>
+              <RefreshCw v-if="packUpdating === inst.id" :size="13" class="spin" /><ArrowUpCircle v-else :size="13" />{{ t('packUpdate') }}
+            </button>
+            <span v-if="session.drafts.value[inst.id]?.changes.length" class="chip draft">{{ t('draftPending', { count: session.drafts.value[inst.id]!.changes.length }) }}</span>
+            <span v-if="inst.shared" class="chip info" :title="t('shareBadgeHint')"><Pencil :size="12" />{{ t('shareBadge') }}</span>
+            <span v-if="inst.launcher?.identityStatus === 'conflict'" class="chip warn" :title="t('blockedConflict')"><TriangleAlert :size="12" />{{ t('identityConflict') }}</span>
           </div>
         </div>
 
-        <div class="meta">
-          <span v-if="inst.minecraftVersion" :title="t('createVersion')"><Gamepad2 :size="15" />{{ inst.minecraftVersion }}</span>
-          <span v-if="inst.loader" :title="t('createLoader')"><Layers :size="15" />{{ inst.loader.version ? `${loaderLabel(inst.loader.kind)} ${inst.loader.version}` : loaderLabel(inst.loader.kind) }}</span>
-          <span v-if="!inst.minecraftVersion && !inst.loader" class="unknown" :title="t('versionUnknownHint')"><Gamepad2 :size="15" />{{ t('versionUnknown') }}</span>
-          <span><Boxes :size="15" />{{ inst.modCount === undefined ? t('modsUnknown') : t('instanceMods', { count: formatNumber(inst.modCount) }) }}</span>
-        </div>
-        <div v-if="inst.pack" class="pack-row">
-          <div class="pack-link chip" :title="t('packLinked', { pack: inst.pack.packName, version: inst.pack.versionName, provider: inst.pack.provider })">
-            <ProviderLogo :provider="inst.pack.provider" :size="15" />
-            <span class="ellipsis">{{ inst.pack.packName }} · {{ inst.pack.versionName }}</span>
-          </div>
-          <button v-if="packUpdates[inst.id]" class="btn btn-small" type="button" :disabled="packUpdating === inst.id" :title="t('packUpdateTo', { version: packUpdates[inst.id]!.name })" @click.stop="updatePack(inst, packUpdates[inst.id]!)" @dblclick.stop>
-            <RefreshCw v-if="packUpdating === inst.id" :size="14" class="spin" /><ArrowUpCircle v-else :size="14" />{{ t('packUpdate') }}
+        <div class="card-foot">
+          <button v-if="inst.manageable" class="manage-link" type="button" :disabled="state.instanceAccess?.instanceId === inst.id" @click="manage(inst)">
+            {{ state.instanceAccess?.instanceId === inst.id ? t('shareBusyShort') : inst.id === state.instanceId ? t('managing') : t('manage') }}
           </button>
-        </div>
-        <p v-if="inst.path" class="path small" :title="inst.path"><FolderOpen :size="14" /><span class="ellipsis">{{ inst.path }}</span></p>
-        <p v-if="!inst.manageable" class="blocked small"><CircleAlert :size="15" />{{ blockedText(inst) }}</p>
-
-        <div class="card-actions">
-          <button class="btn btn-primary grow" type="button" :disabled="!inst.manageable || state.instanceAccess?.instanceId === inst.id" @click="manage(inst)">
-            <template v-if="state.instanceAccess?.instanceId === inst.id">{{ t('shareBusyShort') }}</template>
-            <template v-else>{{ inst.id === state.instanceId ? t('managing') : t('manage') }}<ArrowRight :size="16" /></template>
-          </button>
+          <span class="foot-note" :class="!inst.manageable && (inst.status === 'broken' ? 'error' : 'warn')">{{ inst.manageable ? '' : blockedText(inst) }}</span>
+          <button v-if="helper" class="btn btn-small" type="button" :disabled="!inst.manageable" @click="openInLauncher(inst)"><Play :size="14" />{{ t('openInLauncher') }}</button>
           <button
-            v-if="helper"
-            class="btn" type="button" :disabled="!inst.manageable"
-            @click="openInLauncher(inst)"
-          ><Play :size="16" />{{ t('openInLauncher') }}</button>
-          <button
-            v-else
-            class="btn"
-            type="button"
-            :disabled="!session.can('launch.request')"
-            :title="session.can('launch.request') ? t('openInLauncher') : t('capabilityMissing')"
-            :aria-label="t('openInLauncher')"
+            v-else class="btn btn-small" type="button" :disabled="!session.can('launch.request')"
+            :title="session.can('launch.request') ? t('openInLauncher') : t('capabilityMissing')" :aria-label="t('openInLauncher')"
             @click="launch(inst)"
-          ><Play :size="16" />{{ t('play') }}</button>
+          ><Play :size="14" />{{ t('play') }}</button>
+          <button class="icon-btn more" type="button" :aria-label="t('moreActions')" :title="t('moreActions')" @click.stop="openMenu($event, instanceMenu(inst))" @dblclick.stop><Ellipsis :size="18" /></button>
         </div>
       </li>
     </ul>
@@ -398,26 +388,41 @@ async function create() {
 .view { overflow-y: auto; padding-right: 4px; }
 .inline { flex-direction: row; align-items: center; gap: var(--space-2); }
 .count { margin-left: auto; }
-.grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-4); }
-.instance { position: relative; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); }
+.toolbar .search-field { max-width: 360px; }
+.grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: var(--space-4); }
+.instance { position: relative; display: flex; flex-direction: column; }
 .instance.picked { border-color: rgba(96, 165, 250, 0.6); }
-.more { position: absolute; top: 8px; right: 8px; opacity: 0.55; }
-.instance:hover .more, .more:focus-visible { opacity: 1; }
-.pick { position: absolute; top: 12px; left: 12px; z-index: 1; opacity: 0; }
+.pick { position: absolute; top: 10px; left: 10px; z-index: 1; opacity: 0; }
 .instance:hover .pick, .pick:checked, .pick:focus-visible { opacity: 1; }
-.pack-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; }
-.bulkbar { position: sticky; bottom: 8px; align-self: center; display: flex; align-items: center; gap: var(--space-2); }
-.bulkbar .divider { width: 1px; height: 20px; background: rgba(255, 255, 255, 0.15); }
-.skeleton-card { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); min-height: 200px; }
+.card-body { display: flex; flex-direction: column; gap: 14px; padding: 16px 16px 14px; }
 .card-top { display: flex; align-items: center; gap: var(--space-3); }
-.card-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
-.card-copy { padding-right: 22px; }
-.card-copy h2 { font-size: 1.08rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pack-link { align-self: flex-start; max-width: 100%; }
+.card-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+.card-copy h2 { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-meta { font-size: 12.5px; color: #8fa1bb; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; padding: 2px 9px; border-radius: var(--radius-pill); color: var(--text-secondary); background: #142139; }
+.status .dot { width: 6px; height: 6px; }
+.status.ok { color: #6ee7b7; background: rgba(52, 211, 153, 0.12); }
+.status.info { color: #7dd3fc; background: rgba(56, 189, 248, 0.12); }
+.status.warn { color: #f2c36b; background: rgba(245, 158, 11, 0.12); }
+.status.error { color: #fca5a5; background: rgba(248, 113, 113, 0.12); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.chip.pack { max-width: 100%; min-width: 0; }
+.chip.info { color: #93c5fd; background: rgba(96, 165, 250, 0.12); }
+.chip.warn { color: #f2c36b; background: rgba(245, 158, 11, 0.12); }
+.chip.draft { color: var(--accent-text); background: transparent; border-color: var(--accent-text); }
+.chip-btn { font: inherit; font-size: 0.9rem; cursor: pointer; }
+.chip-btn:hover:not(:disabled) { background: rgba(96, 165, 250, 0.2); }
+.card-foot { margin-top: auto; display: flex; align-items: center; gap: var(--space-2); min-height: 52px; padding: 10px 10px 10px 16px; border-top: 1px solid var(--border); }
+.manage-link { border: none; background: transparent; padding: 0; color: var(--accent-text); font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.manage-link:hover:not(:disabled) { color: #b5cfff; }
+.manage-link:disabled { opacity: 0.5; }
+.foot-note { flex: 1; min-width: 0; font-size: 12.5px; }
+.foot-note.warn { color: #f2c36b; }
+.foot-note.error { color: #fca5a5; }
+.bulkbar { position: sticky; bottom: 8px; align-self: center; display: flex; align-items: center; gap: var(--space-2); }
+.bulkbar .divider { width: 1px; height: 20px; background: var(--control-border); }
+.skeleton-card { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); min-height: 170px; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.path { display: flex; align-items: center; gap: 6px; color: var(--text-muted); min-width: 0; }
-.badges { display: flex; gap: 6px; flex-wrap: wrap; }
-.unknown { color: var(--text-muted); }
 .warnings summary { display: flex; align-items: center; gap: var(--space-3); cursor: pointer; list-style: none; }
 .warnings summary::-webkit-details-marker { display: none; }
 .warnings { display: block; }
@@ -425,7 +430,5 @@ async function create() {
 .warnings ul { padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; }
 .spin { animation: spin 1.2s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.blocked { display: flex; align-items: center; gap: 6px; color: #fcd34d; }
-.card-actions { display: flex; gap: var(--space-2); margin-top: auto; padding-top: var(--space-1); }
 .grow { flex: 1; }
 </style>

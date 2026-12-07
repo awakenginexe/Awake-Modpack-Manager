@@ -10,6 +10,7 @@ import { useInfiniteScroll } from '../ui/infiniteScroll';
 import { formatBytes } from '../ui/labels';
 import { openExternal } from '../state/appUpdate';
 import Avatar from '../components/Avatar.vue';
+import BrowseTabs from '../components/BrowseTabs.vue';
 import ProjectDialog from '../components/ProjectDialog.vue';
 import ProviderLogo from '../components/ProviderLogo.vue';
 import type { ViewId } from '../App.vue';
@@ -156,6 +157,7 @@ function hitMenu(event: MouseEvent, hit: ContentHit) {
         <button class="btn" type="button" :disabled="!canBrowse" @click="showInFiles"><FolderOpen :size="16" />{{ t('contentShowInFiles') }}</button>
       </div>
     </header>
+    <BrowseTabs />
 
     <div v-if="needsManage" class="notice">
       <Lock :size="18" /><span class="grow">{{ t('contentNeedManage') }}</span>

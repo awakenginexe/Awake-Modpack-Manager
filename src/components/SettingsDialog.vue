@@ -117,9 +117,9 @@ async function removeFolder(folder: string) {
       </header>
 
       <div class="layout">
-        <nav class="tabs" role="tablist" :aria-label="t('settings')">
+        <nav class="side-tabs" role="tablist" :aria-label="t('settings')">
           <button
-            v-for="item in tabs" :key="item.id" type="button" role="tab" class="tab" :class="{ active: tab === item.id }"
+            v-for="item in tabs" :key="item.id" type="button" role="tab" class="side-tab" :class="{ active: tab === item.id }"
             :aria-selected="tab === item.id" @click="tab = item.id"
           ><component :is="item.icon" :size="16" />{{ t(item.label) }}</button>
         </nav>
@@ -270,7 +270,6 @@ async function removeFolder(folder: string) {
               <li><span>Vue</span><span class="hint">MIT</span></li>
               <li><span>Lucide icons</span><span class="hint">ISC</span></li>
               <li><span>K2D font</span><span class="hint">SIL OFL 1.1</span></li>
-              <li><span>Bayon font</span><span class="hint">SIL OFL 1.1</span></li>
               <li><span>Awake logo</span><span class="hint">CC BY-SA 4.0</span></li>
             </ul>
             <p class="hint">{{ t('aboutTrademarks') }}</p>
@@ -291,10 +290,10 @@ async function removeFolder(folder: string) {
 .title { display: flex; align-items: center; gap: 10px; color: #60a5fa; }
 .title h2 { font-size: 1.15rem; color: var(--text); }
 .layout { display: flex; flex: 1; min-height: 0; }
-.tabs { width: 210px; flex-shrink: 0; padding: 14px 10px; border-right: 1px solid rgba(255, 255, 255, 0.1); display: flex; flex-direction: column; gap: 4px; background: rgba(8, 16, 29, 0.32); }
-.tab { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; border: none; background: transparent; color: var(--text-secondary); font-size: 0.92rem; text-align: left; cursor: pointer; transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease); }
-.tab:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); }
-.tab.active { background: rgba(96, 165, 250, 0.15); color: #60a5fa; font-weight: 600; }
+.side-tabs { width: 210px; flex-shrink: 0; padding: 14px 10px; border-right: 1px solid rgba(255, 255, 255, 0.1); display: flex; flex-direction: column; gap: 4px; background: rgba(8, 16, 29, 0.32); }
+.side-tab { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; border: none; background: transparent; color: var(--text-secondary); font-size: 0.92rem; text-align: left; cursor: pointer; transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease); }
+.side-tab:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); }
+.side-tab.active { background: rgba(96, 165, 250, 0.15); color: #60a5fa; font-weight: 600; }
 .pane { flex: 1; min-width: 0; padding: 8px 24px 20px; overflow-y: auto; }
 .group { display: flex; flex-direction: column; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
@@ -362,7 +361,7 @@ async function removeFolder(folder: string) {
 
 @media (max-width: 640px) {
   .layout { flex-direction: column; }
-  .tabs { width: auto; flex-direction: row; border-right: none; border-bottom: 1px solid rgba(255, 255, 255, 0.1); overflow-x: auto; }
+  .side-tabs { width: auto; flex-direction: row; border-right: none; border-bottom: 1px solid rgba(255, 255, 255, 0.1); overflow-x: auto; }
   .picker { width: 100%; }
   .row { flex-wrap: wrap; }
 }
