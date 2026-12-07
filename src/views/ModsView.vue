@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import {
-  ArrowDown, ArrowUp, ArrowUpCircle, Ban, Boxes, CircleAlert, CircleCheck, CircleHelp, FileQuestion, Info, ListChecks,
+  ArrowDown, ArrowRight, ArrowUp, ArrowUpCircle, Ban, Boxes, CircleAlert, CircleCheck, CircleHelp, FileQuestion, Info,
   BellOff, BellRing, Copy, ExternalLink, History, Lock, Pin, PinOff, Power, PowerOff, RefreshCw, RotateCw, Search, Trash2, TriangleAlert, Undo2, X,
 } from '@lucide/vue';
 import { copyText, openMenu, separator, toast, type MenuItem } from '../ui/desktop';
 import { openExternal } from '../state/appUpdate';
 import type { DraftChange, InstalledMod, ProjectVersion } from '../backend/contract';
 import Avatar from '../components/Avatar.vue';
+import DraftTray from '../components/DraftTray.vue';
 import ProviderLogo from '../components/ProviderLogo.vue';
 import VirtualList from '../components/VirtualList.vue';
 import VersionPicker from '../components/VersionPicker.vue';
@@ -80,9 +81,9 @@ const counts = computed(() => {
   return c;
 });
 
+/* Source and dependency state live in the details panel; the Source select and the Issues tab filter on them. */
 const columns: { label: MessageKey; sort?: SortKey; cls?: string }[] = [
-  { label: 'colName', sort: 'name' }, { label: 'colInstalled', sort: 'installed', cls: 'c-installed' }, { label: 'colAvailable' },
-  { label: 'colSource', sort: 'source' }, { label: 'colDeps', sort: 'status', cls: 'c-deps' }, { label: 'colState', cls: 'c-state' },
+  { label: 'colName', sort: 'name' }, { label: 'colVersion', sort: 'installed' }, { label: 'colState', cls: 'c-state' },
 ];
 function sortBy(key: SortKey) {
   if (sortKey.value === key) descending.value = !descending.value;
@@ -197,6 +198,7 @@ function clearSelection() { selection.value = emptySelection(); }
 function clearFilters() { filter.value = emptyFilter(); }
 const depLabel: Record<ReturnType<typeof depState>, MessageKey> = { ok: 'depsOk', missing: 'depsMissing', conflict: 'depsConflict', unknown: 'depsUnknown' };
 const depTone: Record<ReturnType<typeof depState>, string> = { ok: 'ok', missing: 'error', conflict: 'error', unknown: '' };
+const depProblem = (m: InstalledMod) => depTone[depState(m)] === 'error';
 const depKindLabel: Record<string, MessageKey> = { required: 'depRequired', optional: 'depOptional', incompatible: 'depIncompatible', embedded: 'depEmbedded' };
 </script>
 
@@ -205,21 +207,12 @@ const depKindLabel: Record<string, MessageKey> = { required: 'depRequired', opti
     <header class="view-header">
       <div>
         <h1>{{ t('modsTitle') }}</h1>
-        <div class="stats">
-          <span class="chip"><Boxes :size="14" />{{ t('instanceMods', { count: formatNumber(mods.length) }) }}</span>
-          <button v-if="counts.updates" class="chip link" type="button" @click="filter.status = 'updates'"><ArrowUpCircle :size="14" class="accent" />{{ t('statUpdates', { count: counts.updates }) }}</button>
-          <button v-if="counts.issues" class="chip link" type="button" @click="filter.status = 'issues'"><CircleAlert :size="14" class="danger" />{{ t('statIssues', { count: counts.issues }) }}</button>
-          <button v-if="counts.manual" class="chip link" type="button" @click="filter.status = 'manual'"><FileQuestion :size="14" />{{ t('statUnknown', { count: counts.manual }) }}</button>
-        </div>
+        <p v-if="session.instance.value">{{ t('modsSubtitle', { count: formatNumber(mods.length), name: session.instance.value.name }) }}</p>
       </div>
       <div class="toolbar">
-        <button v-if="counts.updates" class="btn" type="button" @click="updateAll"><ArrowUpCircle :size="16" />{{ t('updateAll', { count: counts.updates }) }}</button>
+        <button v-if="session.can('mods.inventory')" class="btn square" type="button" :disabled="state.inventoryLoading" :title="t('refreshModsHint')" :aria-label="t('refresh')" @click="session.loadInventory()"><RotateCw :size="16" :class="{ spin: state.inventoryLoading }" /></button>
         <button v-if="session.can('mods.updates')" class="btn" type="button" :disabled="state.updatesChecking" :title="state.updatesCheckedAt ? t('updatesCheckedAt', { time: formatDate(new Date(state.updatesCheckedAt).toISOString()) }) : undefined" @click="checkNow"><RefreshCw :size="16" :class="{ spin: state.updatesChecking }" />{{ state.updatesChecking ? t('updatesChecking') : t('updatesCheck') }}</button>
-        <button v-if="session.can('mods.inventory')" class="btn" type="button" :disabled="state.inventoryLoading" :title="t('refreshModsHint')" @click="session.loadInventory()"><RotateCw :size="16" :class="{ spin: state.inventoryLoading }" />{{ t('refresh') }}</button>
-        <button class="btn" type="button" @click="emit('navigate', 'browse')"><Search :size="16" />{{ t('browseMods') }}</button>
-        <button class="btn btn-primary" type="button" :disabled="!session.draft.value?.changes.length" @click="emit('navigate', 'review')">
-          <ListChecks :size="16" />{{ t('reviewChanges') }}<span v-if="session.draft.value?.changes.length" class="pill-count">{{ session.draft.value.changes.length }}</span>
-        </button>
+        <button v-if="counts.updates" class="btn btn-tint" type="button" @click="updateAll"><ArrowUpCircle :size="16" />{{ t('updateAll', { count: counts.updates }) }}</button>
       </div>
     </header>
 
@@ -251,17 +244,17 @@ const depKindLabel: Record<string, MessageKey> = { required: 'depRequired', opti
       <button class="icon-btn" type="button" :aria-label="t('dismiss')" @click="droppedNotice = 0"><X :size="16" /></button>
     </div>
 
-    <div class="toolbar">
-      <label class="search-field">
-        <Search :size="16" />
-        <input v-model="filter.text" class="input" type="search" :placeholder="t('modsSearch')" :aria-label="t('modsSearch')" />
-      </label>
-      <div class="segmented" role="group" :aria-label="t('filterAll')">
+    <div class="tab-row">
+      <div class="tabs" role="tablist" :aria-label="t('filterAll')">
         <button
-          v-for="f in statusFilters" :key="f.id" type="button" class="seg" :class="{ active: filter.status === f.id }"
-          :aria-pressed="filter.status === f.id" @click="filter.status = f.id"
+          v-for="f in statusFilters" :key="f.id" type="button" role="tab" class="tab" :class="{ active: filter.status === f.id }"
+          :aria-selected="filter.status === f.id" aria-controls="mods-table" @click="filter.status = f.id"
         >{{ t(f.label) }} <span class="count">{{ counts[f.id] }}</span></button>
       </div>
+      <label class="search-field narrow">
+        <Search :size="15" />
+        <input v-model="filter.text" class="input" type="search" :placeholder="t('modsSearch')" :aria-label="t('modsSearch')" />
+      </label>
       <select v-model="filter.source" class="select" :aria-label="t('colSource')">
         <option value="all">{{ t('sourceAll') }}</option>
         <option value="modrinth">Modrinth</option>
@@ -272,9 +265,9 @@ const depKindLabel: Record<string, MessageKey> = { required: 'depRequired', opti
 
     <div class="workspace" :class="{ open: !!focused }">
       <div class="table-wrap">
-        <div class="table card" role="table" :aria-label="t('modsTitle')" :aria-rowcount="shown.length" tabindex="0" @keydown="onListKey">
+        <div id="mods-table" class="table" role="table" :aria-label="t('modsTitle')" :aria-rowcount="shown.length" tabindex="0" @keydown="onListKey">
           <div class="row head" role="row">
-            <span role="columnheader"><input type="checkbox" :checked="allShownSelected" :aria-label="t('selectAllShown')" @change="toggleAllShown" /></span>
+            <span role="columnheader" class="c-check"><input type="checkbox" :checked="allShownSelected" :aria-label="t('selectAllShown')" @change="toggleAllShown" /></span>
             <span v-for="c in columns" :key="c.label" role="columnheader" :class="c.cls" :aria-sort="c.sort && sortKey === c.sort ? (descending ? 'descending' : 'ascending') : undefined">
               <button v-if="c.sort" class="sort" type="button" :class="{ active: sortKey === c.sort }" @click="sortBy(c.sort)">
                 {{ t(c.label) }}
@@ -309,16 +302,16 @@ const depKindLabel: Record<string, MessageKey> = { required: 'depRequired', opti
                 @click="focusedKey = focusedKey === m.key ? null : m.key"
                 @contextmenu="rowMenu($event, m)"
               >
-                <span role="cell" @click.stop>
+                <span role="cell" class="c-check" @click.stop>
                   <input type="checkbox" :checked="selection.keys.has(m.key)" :aria-label="t('selectRow', { name: m.name })" @click="onCheck(m, $event)" />
                 </span>
                 <span role="cell" class="name">
-                  <Avatar :name="m.name" :src="m.iconUrl" :size="34" />
+                  <Avatar :name="m.name" :src="m.iconUrl" :size="30" />
                   <span class="name-copy">
                     <span class="title-line">
                       <span class="title">{{ m.name }}</span>
                       <Pin v-if="pinned.has(m.key)" :size="13" class="pin" :aria-label="t('pinned')" />
-                      <span v-for="c in pendingByKey.get(m.key) ?? []" :key="c.kind" class="badge info tiny">{{ t(pendingLabel[c.kind]) }}</span>
+                      <CircleAlert v-if="depProblem(m)" :size="14" class="danger flag" :aria-label="t(depLabel[depState(m)])" />
                       <span v-if="m.locallyModified" class="badge warn tiny">{{ t('locallyModified') }}</span>
                       <span v-if="m.metadataState === 'conflict'" class="badge warn tiny" :title="t('metadataConflictHint')">{{ t('metadataConflict') }}</span>
                       <span v-if="m.kind === 'directory'" class="badge tiny">{{ t('kindFolder') }}</span>
@@ -330,19 +323,10 @@ const depKindLabel: Record<string, MessageKey> = { required: 'depRequired', opti
                     <span class="file">{{ m.fileName }}</span>
                   </span>
                 </span>
-                <span role="cell" class="mono c-installed">{{ m.installed?.name ?? t('noVersion') }}</span>
-                <span role="cell" class="mono">
-                  <span v-if="hasUpdate(m)" class="update"><ArrowUpCircle :size="14" />{{ m.available?.name }}</span>
-                  <span v-else-if="m.available" class="uptodate"><CircleCheck :size="14" />{{ t('upToDate') }}</span>
-                  <span v-else-if="m.source !== 'manual'" class="muted" :title="t('updateUnknownHint')">{{ t('updateUnknown') }}</span>
-                  <span v-else class="muted">{{ t('noVersion') }}</span>
-                </span>
-                <span role="cell"><ProviderLogo :provider="m.source" :size="16" label /></span>
-                <span role="cell" class="c-deps">
-                  <span class="badge" :class="depTone[depState(m)]">
-                    <CircleCheck v-if="depState(m) === 'ok'" :size="13" /><CircleHelp v-else-if="depState(m) === 'unknown'" :size="13" /><CircleAlert v-else :size="13" />
-                    {{ t(depLabel[depState(m)]) }}
-                  </span>
+                <span role="cell" class="version">
+                  <span class="v-now" :class="{ muted: !m.installed }">{{ m.installed?.name ?? t('noVersion') }}</span>
+                  <template v-if="hasUpdate(m)"><ArrowRight :size="12" class="v-arrow" aria-hidden="true" /><span class="v-next">{{ m.available?.name }}</span></template>
+                  <span v-if="pendingByKey.get(m.key)?.length" class="draft-tag" :title="pendingByKey.get(m.key)!.map((c) => t(pendingLabel[c.kind])).join(', ')">{{ t('inDraft') }}</span>
                 </span>
                 <span role="cell" class="c-state">
                   <input
@@ -376,32 +360,46 @@ const depKindLabel: Record<string, MessageKey> = { required: 'depRequired', opti
       </div>
 
       <Transition name="slide">
-        <aside v-if="focused" class="details glass" :aria-label="t('modDetails')">
+        <aside v-if="focused" class="details" :aria-label="t('modDetails')">
           <button class="icon-btn close" type="button" :aria-label="t('close')" @click="focusedKey = null"><X :size="18" /></button>
           <div class="details-head">
-            <Avatar :name="focused.name" :src="focused.iconUrl" :size="56" />
+            <Avatar :name="focused.name" :src="focused.iconUrl" :size="48" />
             <div>
               <h2>{{ focused.name }}</h2>
-              <span class="meta small"><ProviderLogo :provider="focused.source" :size="15" label /><span v-if="focused.sizeBytes">{{ formatBytes(focused.sizeBytes) }}</span></span>
+              <span class="details-file">{{ focused.fileName }}<template v-if="focused.sizeBytes"> · {{ formatBytes(focused.sizeBytes) }}</template></span>
             </div>
           </div>
+
+          <div v-if="pendingByKey.get(focused.key)?.length" class="status-box draft">
+            <strong>{{ t('inDraft') }}</strong>
+            <span v-for="c in pendingByKey.get(focused.key)" :key="c.kind" class="pending-item">
+              <span class="grow">{{ t(pendingLabel[c.kind]) }}</span>
+              <button class="btn btn-small" type="button" @click="undo(c)"><Undo2 :size="14" />{{ t('undoChange') }}</button>
+            </span>
+          </div>
+          <div v-else-if="hasUpdate(focused)" class="status-box">
+            <span><strong>{{ t('updateAvailable') }}</strong>{{ focused.installed?.name ?? t('noVersion') }} → {{ focused.available?.name }}</span>
+            <button v-if="!pinned.has(focused.key)" class="btn btn-primary btn-small" type="button" @click="draftWith([{ kind: 'update', modKey: focused.key, targetVersionId: focused.available!.id }])"><ArrowUpCircle :size="15" />{{ t('addToDraft') }}</button>
+          </div>
+          <p v-else-if="focused.source === 'manual'" class="status-line warn"><FileQuestion :size="16" />{{ t('manualFileHint') }}</p>
+          <p v-else-if="focused.available" class="status-line ok"><CircleCheck :size="16" />{{ t('upToDate') }}</p>
+          <p v-else class="status-line muted" :title="t('updateUnknownHint')"><CircleHelp :size="16" />{{ t('updateUnknown') }}</p>
+
           <p v-if="focused.metadataState === 'conflict'" class="notice warn small"><TriangleAlert :size="18" />{{ t('metadataConflictHint') }}</p>
-          <p v-else-if="focused.source === 'manual'" class="notice warn small"><FileQuestion :size="18" />{{ t('manualFileHint') }}</p>
           <p v-if="policies ? focused.nativeLock : focused.updateLocked" class="muted small hint"><Lock :size="13" />{{ t(policies ? 'lockedByPackHint' : 'lockedInLauncherHint') }}</p>
           <p v-if="focused.updateExcluded" class="muted small hint"><BellOff :size="13" />{{ t('excludedFromUpdatesHint') }}</p>
 
           <dl class="facts">
-            <dt>{{ t('detailFile') }}</dt><dd class="mono-text">{{ focused.fileName }}</dd>
-            <template v-if="focused.modifiedMs !== undefined"><dt>{{ t('detailModified') }}</dt><dd>{{ formatDate(new Date(focused.modifiedMs).toISOString()) }}</dd></template>
-            <template v-if="focused.projectId"><dt>{{ t('detailProject') }}</dt><dd class="mono-text">{{ focused.projectId }}</dd></template>
             <dt>{{ t('colInstalled') }}</dt>
             <dd>{{ focused.installed?.name ?? t('noVersion') }} <span v-if="focused.installed?.releaseType" class="badge">{{ t(focused.installed.releaseType) }}</span></dd>
-            <template v-if="hasUpdate(focused)"><dt>{{ t('colAvailable') }}</dt><dd class="update"><ArrowUpCircle :size="14" />{{ focused.available?.name }}</dd></template>
+            <template v-if="hasUpdate(focused)"><dt>{{ t('colAvailable') }}</dt><dd class="update">{{ focused.available?.name }}</dd></template>
+            <dt>{{ t('colSource') }}</dt><dd><ProviderLogo :provider="focused.source" :size="15" label /></dd>
+            <template v-if="focused.modifiedMs !== undefined"><dt>{{ t('detailModified') }}</dt><dd>{{ formatDate(new Date(focused.modifiedMs).toISOString()) }}</dd></template>
+            <template v-if="focused.projectId"><dt>{{ t('detailProject') }}</dt><dd class="mono-text">{{ focused.projectId }}</dd></template>
           </dl>
 
           <div class="detail-actions">
-            <button v-if="hasUpdate(focused) && !pinned.has(focused.key)" class="btn btn-primary btn-small" type="button" @click="draftWith([{ kind: 'update', modKey: focused.key, targetVersionId: focused.available!.id }])"><ArrowUpCircle :size="15" />{{ t('bulkUpdate') }}</button>
-            <button v-if="canChoose && focused.projectId" class="btn btn-small" type="button" @click="choosingFor = focused">{{ t('changeVersion') }}</button>
+            <button v-if="canChoose && focused.projectId" class="btn btn-small" type="button" @click="choosingFor = focused"><History :size="15" />{{ t('changeVersion') }}</button>
             <button class="btn btn-small" type="button" :disabled="session.toggling.value.has(focused.key)" @click="switchMod(focused, !focused.enabled)">
               <PowerOff v-if="focused.enabled" :size="15" /><Power v-else :size="15" />{{ focused.enabled ? t('bulkDisable') : t('bulkEnable') }}
             </button>
@@ -415,14 +413,10 @@ const depKindLabel: Record<string, MessageKey> = { required: 'depRequired', opti
           </div>
           <p v-if="pinned.has(focused.key)" class="muted small hint"><Pin :size="13" />{{ policies ? t('pinHintHelper') : t('pinHint') }}</p>
 
-          <div v-if="pendingByKey.get(focused.key)?.length" class="pending">
-            <span v-for="c in pendingByKey.get(focused.key)" :key="c.kind" class="pending-item">
-              <span class="badge info">{{ t(pendingLabel[c.kind]) }}</span>
-              <button class="btn btn-small btn-ghost" type="button" @click="undo(c)"><Undo2 :size="14" />{{ t('undoChange') }}</button>
-            </span>
+          <div class="deps-head">
+            <h3>{{ t('detailDeps') }}</h3>
+            <span v-if="focused.dependencies?.length" class="badge" :class="depTone[depState(focused)]">{{ t(depLabel[depState(focused)]) }}</span>
           </div>
-
-          <h3>{{ t('detailDeps') }}</h3>
           <p v-if="!focused.dependencies" class="muted small">{{ t('depsNotReported') }}</p>
           <ul v-else-if="focused.dependencies.length" class="deps">
             <li v-for="(d, i) in focused.dependencies" :key="i">
@@ -438,6 +432,9 @@ const depKindLabel: Record<string, MessageKey> = { required: 'depRequired', opti
         </aside>
       </Transition>
     </div>
+
+    <DraftTray @navigate="emit('navigate', $event)" />
+
     <Transition name="modal">
       <VersionPicker v-if="choosingFor" :instance-id="session.state.instanceId!" provider="modrinth" :project-id="choosingFor.projectId!" :name="choosingFor.name" :current="choosingFor.installed?.id" @pick="(v) => chooseVersion(choosingFor!, v)" @close="choosingFor = null" />
     </Transition>
@@ -447,76 +444,88 @@ const depKindLabel: Record<string, MessageKey> = { required: 'depRequired', opti
 <style scoped>
 .spin { animation: spin 1.2s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.stats { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
-.chip.link { cursor: pointer; font: inherit; font-size: 0.82rem; }
-.chip.link:hover { border-color: rgba(147, 197, 253, 0.35); color: var(--text); }
-.accent { color: #7dd3fc; }
+.square { width: 36px; padding: 0; }
 .danger { color: #fca5a5; }
 .ok { color: #6ee7b7; }
-.pill-count { background: rgba(255, 255, 255, 0.22); border-radius: var(--radius-pill); padding: 0 7px; font-size: 0.78rem; }
-.workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); flex: 1; min-height: 0; }
+/* Tabs keep their natural width; the search gives way first. */
+.tab-row .tabs { flex: 1 0 auto; max-width: 100%; }
+.search-field.narrow { flex: 1 1 140px; min-width: 140px; max-width: 220px; }
+.tab-row .input, .tab-row .select { min-height: 32px; height: 32px; padding-block: 0; font-size: 13.5px; }
+.workspace {
+  display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-height: 0;
+  background: var(--glass); border: 1px solid var(--border); border-radius: var(--radius-panel); overflow: hidden;
+}
 .workspace.open { grid-template-columns: minmax(0, 1fr) 340px; }
-.table-wrap { container-type: inline-size; display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; position: relative; }
+.table-wrap { container-type: inline-size; display: flex; flex-direction: column; min-height: 0; position: relative; }
 .table { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: hidden; outline: none; }
 .row {
-  display: grid; grid-template-columns: 40px minmax(220px, 2.6fr) minmax(90px, 0.9fr) minmax(120px, 1fr) minmax(120px, 0.9fr) 112px 64px;
-  align-items: center; gap: var(--space-3); height: 56px; padding: 0 var(--space-4); border-bottom: 1px solid var(--border-subtle); font-size: 0.92rem;
+  display: grid; grid-template-columns: 40px minmax(0, 1fr) 200px 56px;
+  align-items: center; gap: var(--space-3); height: 56px; padding-right: 12px; border-bottom: 1px solid #111c30; font-size: 13.5px;
 }
-/* Drop lower-priority columns when the table itself is narrow (e.g. details drawer open). */
-@container (max-width: 1000px) {
-  .row { grid-template-columns: 40px minmax(200px, 2.6fr) minmax(90px, 0.9fr) minmax(120px, 1fr) minmax(110px, 0.9fr) 64px; }
-  .c-deps { display: none; }
+@container (max-width: 560px) {
+  .row { grid-template-columns: 40px minmax(0, 1fr) 128px 52px; }
 }
-@container (max-width: 800px) {
-  .row { grid-template-columns: 40px minmax(180px, 2.6fr) minmax(110px, 1fr) 44px 64px; }
-  .c-installed { display: none; }
-  .row :deep(.provider > span:last-child) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-}
-.row.head { height: 42px; font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); background: rgba(255, 255, 255, 0.025); }
+.c-check { display: grid; place-items: center; }
+.c-state { display: flex; justify-content: flex-end; }
+.row.head { height: 38px; font-size: 12.5px; font-weight: 500; color: #8fa1bb; border-bottom-color: var(--border); }
 .sort { display: inline-flex; align-items: center; gap: 4px; border: none; background: none; color: inherit; font: inherit; padding: 0; cursor: pointer; }
 .sort:hover, .sort.active { color: var(--text); }
 .row:not(.head) { cursor: pointer; transition: background-color var(--duration-fast) var(--ease); }
 .row:not(.head):hover { background: var(--surface-hover); }
-.row.selected { background: rgba(59, 130, 246, 0.14); }
-.row.focused { box-shadow: inset 3px 0 0 #3b82f6; background: rgba(59, 130, 246, 0.1); }
-.row.off .title, .row.off .mono { color: var(--text-muted); }
+.row.selected { background: rgba(37, 99, 235, 0.12); }
+.row.focused { background: #13213a; }
+.row.off .title, .row.off .version { color: var(--text-muted); }
 .row.removing .title { text-decoration: line-through; color: #fca5a5; }
-.name { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
-.name-copy { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.name { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.name-copy { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
 .title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .row.compact .file { display: none; }
 .row.compact :deep(.avatar) { width: 26px !important; height: 26px !important; font-size: 10px !important; }
-.file { font-size: 0.78rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file { font-size: 12px; color: #7f91ab; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pin { color: #93c5fd; flex-shrink: 0; }
+.flag { flex-shrink: 0; }
 .tiny { font-size: 0.7rem; padding: 0 7px; }
-.mono { font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.88rem; }
-.update { display: inline-flex; align-items: center; gap: 5px; color: #7dd3fc; font-weight: 600; }
-.uptodate { display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted); }
+.version { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; font-variant-numeric: tabular-nums; color: #b6c3d6; }
+.v-now, .v-next { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v-next { color: #93c5fd; font-weight: 600; }
+.v-arrow { flex: none; color: #7f91ab; }
+.draft-tag { flex: none; font-size: 11.5px; line-height: 18px; padding: 0 6px; border-radius: var(--radius-pill); border: 1px solid var(--accent-text); color: var(--accent-text); white-space: nowrap; }
+.update { color: #93c5fd; font-weight: 600; }
 .skeleton-rows .row { cursor: default; }
 .load-progress { padding: 8px var(--space-4) 0; }
-.bulkbar { margin: 0 auto; }
+.bulkbar { margin: 8px auto; gap: 4px; }
+.bulkbar .btn-small { padding-inline: 8px; }
 .sel-count { padding: 0 var(--space-2); }
 .divider { width: 1px; height: 20px; background: var(--border-subtle); }
 .end { margin-left: var(--space-1); }
-.details { position: relative; padding: var(--space-5); border-radius: var(--radius-medium); overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-4); }
+.details { position: relative; padding: 20px; border-left: 1px solid var(--border); overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-4); }
 .close { position: absolute; top: 10px; right: 10px; }
-.details-head { display: flex; align-items: center; gap: var(--space-3); padding-right: 28px; }
-.details-head > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.details-head h2 { font-size: 1.2rem; word-break: break-word; }
-.details h3 { font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); }
-.facts { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; font-size: 0.9rem; }
-.facts dt { color: var(--text-muted); }
+.details-head { display: flex; align-items: center; gap: 12px; padding-right: 28px; }
+.details-head > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; line-height: 1.3; }
+.details-head h2 { font-size: 17px; font-weight: 600; word-break: break-word; }
+.details-file { font-size: 12.5px; color: #8fa1bb; overflow-wrap: anywhere; }
+.status-box { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 10px; background: var(--surface-interactive); border: 1px solid #1c2b45; font-size: 13px; line-height: 1.4; }
+.status-box strong { display: block; font-weight: 600; }
+.status-box.draft { border-color: var(--accent-text); background: var(--accent-subtle); }
+.pending-item { display: flex; align-items: center; gap: 10px; }
+.status-line { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: 13px; line-height: 1.4; }
+.status-line > svg { flex: none; margin-top: 1px; }
+.status-line.ok { color: #6ee7b7; }
+.status-line.warn { color: #f2c36b; }
+.facts { margin: 0; display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px 12px; font-size: 13px; }
+.facts dt { color: #8fa1bb; }
 .facts dd { margin: 0; word-break: break-all; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .mono-text { font-family: ui-monospace, Consolas, monospace; font-size: 0.82rem; }
-.deps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 0.9rem; }
+.deps-head { display: flex; align-items: center; gap: 8px; }
+.deps-head h3 { font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+.deps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .deps li { display: flex; gap: 8px; align-items: center; }
 .grow { flex: 1; min-width: 0; }
-.detail-actions, .pending { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.pending-item { display: inline-flex; align-items: center; gap: 4px; }
+.detail-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .hint { display: flex; align-items: center; gap: 6px; }
 /* Narrower windows: the details panel slides over the table instead of squeezing it. */
-@media (max-width: 1280px) {
+@media (max-width: 1100px) {
   .workspace { position: relative; }
   .workspace.open { grid-template-columns: minmax(0, 1fr); }
   .details { position: absolute; top: 0; right: 0; bottom: 0; width: min(360px, 92%); z-index: 6; background: var(--glass-menu); box-shadow: var(--shadow-large); }

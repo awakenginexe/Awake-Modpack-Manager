@@ -6,11 +6,13 @@ import { addChanges } from '../domain/draft';
 import { formatNumber, t } from '../i18n';
 import { asError, useSession } from '../state/session';
 import { loaderLabel } from '../ui/labels';
-import { CircleAlert, CircleCheck, Copy, Download, ExternalLink, Gamepad2, Layers, ListChecks, Loader, Plus, Search } from '@lucide/vue';
+import { CircleAlert, CircleCheck, Copy, Download, ExternalLink, Gamepad2, Layers, Loader, Plus, Search } from '@lucide/vue';
 import { copyText, openMenu, separator, type MenuItem } from '../ui/desktop';
 import { useInfiniteScroll } from '../ui/infiniteScroll';
 import { openExternal } from '../state/appUpdate';
 import Avatar from '../components/Avatar.vue';
+import BrowseTabs from '../components/BrowseTabs.vue';
+import DraftTray from '../components/DraftTray.vue';
 import ProviderLogo from '../components/ProviderLogo.vue';
 import ProjectDialog from '../components/ProjectDialog.vue';
 import VersionPicker from '../components/VersionPicker.vue';
@@ -130,6 +132,7 @@ function addVersion(hit: SearchHit, v: ProjectVersion) {
 
 <template>
   <section class="view">
+    <div class="browse-scroll">
     <header class="view-header">
       <div>
         <h1>{{ t('browseTitle') }}</h1>
@@ -140,9 +143,9 @@ function addVersion(hit: SearchHit, v: ProjectVersion) {
       </div>
       <div class="toolbar">
         <button class="btn btn-primary" type="button" :disabled="!picked.size" @click="addToDraft([...picked.values()])"><Plus :size="16" />{{ t('addSelected', { count: picked.size }) }}</button>
-        <button class="btn" type="button" :disabled="!session.draft.value?.changes.length" @click="emit('navigate', 'review')"><ListChecks :size="16" />{{ t('reviewChanges') }}</button>
       </div>
     </header>
+    <BrowseTabs />
 
     <div class="toolbar">
       <div class="segmented" role="tablist" :aria-label="t('provider')">
@@ -212,6 +215,8 @@ function addVersion(hit: SearchHit, v: ProjectVersion) {
     </div>
 
     </div>
+    </div>
+    <DraftTray @navigate="emit('navigate', $event)" />
     <Transition name="modal">
       <ProjectDialog v-if="focused" :key="focused.projectId" :project="focused" :page-url="pageUrl" @close="focused = null">
         <fieldset v-if="canChoose" class="versions">
@@ -245,7 +250,8 @@ function addVersion(hit: SearchHit, v: ProjectVersion) {
 </template>
 
 <style scoped>
-.view { overflow-y: auto; padding-right: 4px; }
+/* The page scrolls inside .browse-scroll so the draft tray stays pinned below it. */
+.browse-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; display: flex; flex-direction: column; gap: var(--space-4); }
 .view-header .meta { margin-top: 4px; }
 .seg.off:not(.active) { opacity: 0.5; }
 .types { display: inline-flex; gap: var(--space-3); border: none; margin: 0; padding: 0; }

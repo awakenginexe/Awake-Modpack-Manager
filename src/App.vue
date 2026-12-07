@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue';
-import { Boxes, Download, FolderKanban, FolderOpen, History, Image, LayoutGrid, ListChecks, Loader, PackageSearch, Search, Settings, Sun, Upload } from '@lucide/vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue';
+import { Boxes, Check, ChevronsUpDown, Download, FolderKanban, FolderOpen, History, LayoutGrid, ListChecks, Loader, PackageSearch, Search, Settings2, Upload } from '@lucide/vue';
 import Avatar from './components/Avatar.vue';
 import { isRunning } from './domain/operation';
-import { t, type MessageKey } from './i18n';
+import { formatNumber, t, type MessageKey } from './i18n';
 import SettingsDialog from './components/SettingsDialog.vue';
 import { reducedMotion, systemReducedMotion } from './state/prefs';
 import { useSession } from './state/session';
-import { instanceSubtitle } from './ui/labels';
+import { openMenu, separator, type MenuItem } from './ui/desktop';
+import { blockedText, instanceSubtitle } from './ui/labels';
 import TitleBar from './components/TitleBar.vue';
 import ContextMenu from './components/ContextMenu.vue';
 import DialogHost from './components/DialogHost.vue';
@@ -18,7 +19,7 @@ import ModsView from './views/ModsView.vue';
 import PacksView from './views/PacksView.vue';
 import BrowseView from './views/BrowseView.vue';
 import ContentBrowseView from './views/ContentBrowseView.vue';
-import { browseKind, leaveGuard, type BrowseKind } from './state/nav';
+import { browseKind, leaveGuard } from './state/nav';
 import ReviewView from './views/ReviewView.vue';
 import FilesView from './views/FilesView.vue';
 import HistoryView from './views/HistoryView.vue';
@@ -49,6 +50,7 @@ interface NavItem { id: ViewId; label: MessageKey; icon: Component }
 const libraryNav: NavItem[] = [
   { id: 'library', label: 'navLibrary', icon: LayoutGrid },
   { id: 'packs', label: 'navPacks', icon: Download },
+  { id: 'projects', label: 'navProjects', icon: FolderKanban },
 ];
 const instanceNav: NavItem[] = [
   { id: 'mods', label: 'navMods', icon: Boxes },
@@ -59,19 +61,8 @@ const instanceNav: NavItem[] = [
   { id: 'export', label: 'navExport', icon: Upload },
 ];
 
-/** Browse has three shelves: mods go through a reviewed plan, the other two install directly. */
-const browseNav: { id: BrowseKind; label: MessageKey; icon: Component }[] = [
-  { id: 'mod', label: 'navMods', icon: Boxes },
-  { id: 'resourcepack', label: 'browseResourcepacks', icon: Image },
-  { id: 'shader', label: 'browseShaders', icon: Sun },
-];
-async function openBrowse(kind: BrowseKind) {
-  if (view.value !== 'browse' && !await canLeave()) return;
-  browseKind.value = kind;
-  void open('browse');
-}
-
 const draftCount = computed(() => session.draft.value?.changes.length ?? 0);
+const modCount = computed(() => session.inventory.value?.mods.length ?? 0);
 const activeOps = computed(() => state.operations.filter(isRunning).length);
 const connectionText = computed(() => {
   if (state.connectError?.code === 'unsupported') return t('connUnsupported');
@@ -94,11 +85,32 @@ const back = ref<ViewId[]>([]);
 const forward = ref<ViewId[]>([]);
 /** A screen with unsaved work gets to ask before it is replaced. */
 const canLeave = async () => !leaveGuard.value || await leaveGuard.value();
-async function open(id: ViewId) {
-  if (id === view.value || !await canLeave()) return;
+function go(id: ViewId) {
+  if (id === view.value) return;
   back.value = [...back.value.slice(-49), view.value];
   forward.value = [];
   view.value = id;
+}
+async function open(id: ViewId) {
+  if (id === view.value || !await canLeave()) return;
+  go(id);
+}
+
+/* The switcher at the top of the sidebar: jump to another instance without the library. */
+async function switchTo(id: string) {
+  if (!await canLeave()) return;
+  void session.selectInstance(id); // Mods shows its own loading state
+  go('mods');
+}
+function switchMenu(event: MouseEvent) {
+  const items: MenuItem[] = state.instances.map((inst) => ({
+    label: inst.name,
+    icon: inst.id === state.instanceId ? Check : undefined,
+    disabled: !inst.manageable,
+    hint: inst.manageable ? instanceSubtitle(inst) : blockedText(inst),
+    action: () => switchTo(inst.id),
+  }));
+  openMenu(event, [...items, separator, { label: t('goToLibrary'), icon: LayoutGrid, action: () => open('library') }]);
 }
 const usable = (id: ViewId) => ['library', 'packs', 'projects'].includes(id) || !!session.instance.value;
 async function goBack() {
@@ -162,103 +174,61 @@ const contentKind = computed(() => (view.value === 'browse' && browseKind.value 
 const shownView = computed(() => (needsInstance.value && !session.instance.value ? null : contentKind.value ? ContentBrowseView : views[view.value]));
 // Instance screens re-enter when the instance changes, so the switch reads as a new page.
 const viewKey = computed(() => (needsInstance.value ? `${view.value}:${contentKind.value ?? ''}:${state.instanceId}` : view.value));
-
-/* Sliding highlight behind the active nav item. */
-const sidebar = ref<HTMLElement | null>(null);
-const indicator = ref({ x: 0, y: 0, w: 0, h: 0, visible: false, ready: false });
-function placeIndicator() {
-  const el = sidebar.value?.querySelector<HTMLElement>('.nav-item.active');
-  if (!el) { indicator.value.visible = false; return; }
-  indicator.value = { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight, visible: true, ready: indicator.value.ready };
-  // Enable the slide only after the first placement so it doesn't fly in from the corner.
-  if (!indicator.value.ready) requestAnimationFrame(() => { indicator.value.ready = true; });
-}
-let resize: ResizeObserver | undefined;
-onMounted(() => {
-  void nextTick(placeIndicator);
-  if (typeof ResizeObserver !== 'undefined' && sidebar.value) { resize = new ResizeObserver(placeIndicator); resize.observe(sidebar.value); }
-});
-onBeforeUnmount(() => resize?.disconnect());
-watch([view, browseKind, () => session.instance.value?.id, () => state.connection], () => void nextTick(placeIndicator));
+const libraryCount = (id: ViewId) => (id === 'library' ? state.instances.length : id === 'projects' ? projectCount.value : 0);
 </script>
 
 <template>
   <div class="frame" :class="{ 'reduced-motion': reducedMotion }" @mouseup="onMouseButton">
   <TitleBar :can-back="back.length > 0" :can-forward="forward.length > 0" :active-ops="activeOps" @back="goBack" @forward="goForward" @history="session.instance.value && open('history')" />
   <div class="shell">
-    <nav ref="sidebar" class="sidebar glass" :aria-label="t('appName')">
-      <span
-        class="nav-indicator" aria-hidden="true"
-        :class="{ ready: indicator.ready, hidden: !indicator.visible }"
-        :style="{ transform: `translate3d(${indicator.x}px, ${indicator.y}px, 0)`, width: `${indicator.w}px`, height: `${indicator.h}px` }"
-      ></span>
-      <div class="nav-group">
-        <span class="nav-label">{{ t('navSectionLibrary') }}</span>
+    <nav class="sidebar" :aria-label="t('appName')">
+      <button class="switcher" type="button" aria-haspopup="menu" :title="t('switchInstance')" @click="switchMenu">
+        <template v-if="session.instance.value">
+          <Avatar :name="session.instance.value.name" :src="session.instance.value.iconUrl" :size="34" />
+          <span class="switcher-copy">
+            <span class="switcher-name">{{ session.instance.value.name }}</span>
+            <span class="switcher-meta">{{ instanceSubtitle(session.instance.value) }}</span>
+          </span>
+        </template>
+        <template v-else>
+          <span class="switcher-empty"><PackageSearch :size="18" aria-hidden="true" /></span>
+          <span class="switcher-copy"><span class="switcher-name muted">{{ t('noInstance') }}</span></span>
+        </template>
+        <ChevronsUpDown :size="16" class="chev" aria-hidden="true" />
+      </button>
+
+      <!-- Instance screens exist only while an instance is open: no disabled items. -->
+      <template v-if="session.instance.value">
         <button
-          v-for="item in libraryNav" :key="item.id" type="button" class="nav-item"
+          v-for="item in instanceNav" :key="item.id" type="button" class="nav-item" :data-nav="item.id"
           :class="{ active: view === item.id }" :aria-current="view === item.id ? 'page' : undefined" @click="open(item.id)"
         >
           <component :is="item.icon" :size="18" aria-hidden="true" />
           <span class="nav-text">{{ t(item.label) }}</span>
+          <span v-if="item.id === 'mods' && modCount" class="nav-count">{{ formatNumber(modCount) }}</span>
+          <span v-if="item.id === 'review' && draftCount" :key="draftCount" class="nav-badge pop">{{ draftCount }}</span>
+          <span v-if="item.id === 'history' && activeOps" :key="activeOps" class="nav-badge pop">{{ activeOps }}</span>
         </button>
-      </div>
+      </template>
 
-      <div class="nav-group">
-        <span class="nav-label">{{ t('navSectionProjects') }}</span>
-        <button type="button" class="nav-item" :class="{ active: view === 'projects' }" :aria-current="view === 'projects' ? 'page' : undefined" @click="open('projects')">
-          <FolderKanban :size="18" aria-hidden="true" />
-          <span class="nav-text">{{ t('navProjects') }}</span>
-          <span v-if="projectCount" class="badge">{{ projectCount }}</span>
-        </button>
-      </div>
+      <span class="nav-label">{{ t('navSectionLibrary') }}</span>
+      <button
+        v-for="item in libraryNav" :key="item.id" type="button" class="nav-item" :data-nav="item.id"
+        :class="{ active: view === item.id }" :aria-current="view === item.id ? 'page' : undefined" @click="open(item.id)"
+      >
+        <component :is="item.icon" :size="18" aria-hidden="true" />
+        <span class="nav-text">{{ t(item.label) }}</span>
+        <span v-if="libraryCount(item.id)" class="nav-count">{{ libraryCount(item.id) }}</span>
+      </button>
 
-      <div class="nav-group">
-        <span class="nav-label">{{ t('navSectionInstance') }}</span>
-        <Transition name="swap" mode="out-in" @after-enter="placeIndicator" @after-leave="placeIndicator">
-        <button v-if="session.instance.value" :key="session.instance.value.id" class="current-instance" type="button" :title="t('switchInstance')" @click="open('library')">
-          <Avatar :name="session.instance.value.name" :src="session.instance.value.iconUrl" :size="36" />
-          <span class="current-copy">
-            <span class="current-name">{{ session.instance.value.name }}</span>
-            <span class="current-meta">{{ instanceSubtitle(session.instance.value) }}</span>
-          </span>
-        </button>
-        <button v-else class="current-instance empty-instance" type="button" @click="open('library')">
-          <PackageSearch :size="18" aria-hidden="true" />
-          <span>{{ t('noInstance') }}</span>
-        </button>
-        </Transition>
-        <template v-for="item in instanceNav" :key="item.id">
-          <!-- Browse is a heading for its three shelves: the open shelf carries the highlight. -->
-          <button
-            type="button" class="nav-item"
-            :class="{ active: view === item.id && item.id !== 'browse', parent: view === 'browse' && item.id === 'browse' }" :aria-current="view === item.id && item.id !== 'browse' ? 'page' : undefined"
-            :disabled="!session.instance.value" @click="open(item.id)"
-          >
-            <component :is="item.icon" :size="18" aria-hidden="true" />
-            <span class="nav-text">{{ t(item.label) }}</span>
-            <span v-if="item.id === 'review' && draftCount" :key="draftCount" class="badge info pop">{{ draftCount }}</span>
-            <span v-if="item.id === 'history' && activeOps" :key="activeOps" class="badge info pop"><span class="dot pulse"></span>{{ activeOps }}</span>
-          </button>
-          <div v-if="item.id === 'browse'" class="nav-sub" role="group" :aria-label="t('navBrowse')">
-            <button
-              v-for="shelf in browseNav" :key="shelf.id" type="button" class="nav-item sub"
-              :class="{ active: view === 'browse' && browseKind === shelf.id }" :aria-current="view === 'browse' && browseKind === shelf.id ? 'page' : undefined"
-              :disabled="!session.instance.value" @click="openBrowse(shelf.id)"
-            >
-              <component :is="shelf.icon" :size="16" aria-hidden="true" />
-              <span class="nav-text">{{ t(shelf.label) }}</span>
-            </button>
-          </div>
-        </template>
-      </div>
-
+      <span class="nav-space"></span>
       <footer class="sidebar-footer">
-        <div class="connection badge" :class="connectionTone" role="status" :title="session.backend.kind === 'mock' ? t('connMockHint') : undefined">
+        <span class="conn" :class="connectionTone" role="status" :title="session.backend.kind === 'mock' ? t('connMockHint') : connectionText">
           <span class="dot"></span><span class="conn-text">{{ connectionText }}</span>
-        </div>
+        </span>
         <button v-if="state.connectError && state.connectError.code !== 'unsupported' && !state.waitingForLauncher" class="btn btn-small" type="button" @click="session.connect()">{{ t('retry') }}</button>
-        <button class="icon-btn" type="button" aria-haspopup="dialog" :aria-label="t('settings')" :title="t('settings')" @click="settingsOpen = true">
-          <Settings :size="18" />
+        <button class="icon-btn settings" type="button" aria-haspopup="dialog" :aria-label="t('settings')" :title="t('settings')" @click="settingsOpen = true">
+          <Settings2 :size="18" />
         </button>
       </footer>
     </nav>
@@ -297,51 +267,44 @@ watch([view, browseKind, () => session.instance.value?.id, () => state.connectio
 
 <style scoped>
 .frame { display: flex; flex-direction: column; height: 100vh; }
-.shell {
-  flex: 1; min-height: 0;
-  display: grid;
-  grid-template-columns: clamp(232px, 17vw, 268px) minmax(0, 1fr);
-  gap: var(--space-4);
-  padding: 0 var(--space-4) var(--space-4);
+.shell { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(232px, 17vw, 260px) minmax(0, 1fr); }
+.sidebar {
+  display: flex; flex-direction: column; gap: 2px; padding: 12px 10px; min-height: 0; overflow-y: auto;
+  background: #09111f; border-right: 1px solid var(--border-subtle);
 }
-.sidebar { position: relative; display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-4) var(--space-3); min-height: 0; overflow-y: auto; }
-.nav-group { display: flex; flex-direction: column; gap: 2px; }
-.nav-label { font-size: 0.74rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); padding: 0 var(--space-3) var(--space-2); }
-.current-instance {
-  display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); margin-bottom: var(--space-2); border-radius: var(--radius-medium);
-  border: 1px solid rgba(96, 165, 250, 0.22); background: linear-gradient(90deg, rgba(59, 130, 246, 0.16), rgba(59, 130, 246, 0.04));
-  text-align: left; cursor: pointer;
+.switcher {
+  display: flex; align-items: center; gap: 10px; padding: 8px; margin-bottom: 8px; border-radius: 10px;
+  background: var(--surface-interactive); border: 1px solid #1c2b45; color: inherit; text-align: left; cursor: pointer;
 }
-.current-instance:hover { border-color: rgba(96, 165, 250, 0.45); }
-.empty-instance { color: var(--text-secondary); border-style: dashed; background: transparent; font-size: 0.9rem; padding: var(--space-3); }
-.current-copy { display: flex; flex-direction: column; min-width: 0; }
-.current-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.current-meta { font-size: 0.8rem; color: var(--text-secondary); }
+.switcher:hover { background: var(--surface-hover); }
+.switcher-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.switcher-name { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.switcher-meta { font-size: 12px; color: #8fa1bb; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.switcher-empty { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: var(--radius-control); border: 1px dashed var(--control-border); color: var(--text-muted); }
+.chev { color: var(--text-muted); }
 .nav-item {
-  display: flex; align-items: center; gap: var(--space-3); width: 100%; padding: 9px 12px; border-radius: var(--radius-control);
-  border: 1px solid transparent; background: transparent; color: var(--text-secondary); cursor: pointer; text-align: left; font-size: 0.95rem;
+  display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 10px; border-radius: var(--radius-control);
+  border: none; background: transparent; color: #b6c3d6; cursor: pointer; text-align: left; font-size: 13.5px;
   transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
 }
-.nav-text { flex: 1; }
-.nav-item:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
-.nav-item { position: relative; z-index: 1; }
-.nav-item.active, .nav-item.parent { color: #fff; }
-.nav-sub { display: flex; flex-direction: column; gap: 2px; margin-left: 21px; padding-left: 8px; border-left: 1px solid var(--border-subtle); }
-.nav-item.sub { padding: 6px 10px; font-size: 0.9rem; }
-/* Active highlight lives on one element that slides between items. */
-.nav-indicator {
-  position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none; border-radius: var(--radius-control);
-  background: var(--surface-selected); border: 1px solid rgba(96, 165, 250, 0.24); box-shadow: inset 3px 0 0 #3b82f6, 0 4px 14px rgba(37, 99, 235, 0.18);
-}
-.nav-indicator.ready { transition: transform var(--duration-slow) var(--ease), width var(--duration-slow) var(--ease), height var(--duration-slow) var(--ease), opacity var(--duration-fast) var(--ease); }
-.nav-indicator.hidden { opacity: 0; }
-.nav-item:disabled { opacity: 0.38; cursor: not-allowed; }
-.pulse { animation: pulse 1.4s ease-in-out infinite; }
-@keyframes pulse { 50% { opacity: 0.35; } }
-.sidebar-footer { margin-top: auto; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-1); }
-.connection { flex: 1; min-width: 0; padding: 5px 10px; }
-.conn-text { overflow: hidden; text-overflow: ellipsis; }
-.stage { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.nav-item:hover { background: var(--surface-hover); color: var(--text); }
+.nav-item.active { background: var(--surface-selected); color: #fff; }
+.nav-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-count { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.nav-badge { font-size: 12px; line-height: 20px; padding: 0 7px; border-radius: var(--radius-pill); background: var(--accent); color: #fff; font-variant-numeric: tabular-nums; }
+.nav-label { font-size: 12px; color: #6f819b; padding: 16px 10px 4px; }
+.nav-space { flex: 1; min-height: 16px; }
+.sidebar-footer { display: flex; align-items: center; gap: 8px; padding: 10px 2px 0 4px; border-top: 1px solid var(--border-subtle); }
+.conn { min-width: 0; margin-right: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 9px; border-radius: var(--radius-pill); }
+.conn .dot { width: 6px; height: 6px; }
+.conn.ok { color: #6ee7b7; background: rgba(52, 211, 153, 0.12); }
+.conn.warn { color: #f2c36b; background: rgba(245, 158, 11, 0.12); }
+.conn.info { color: #7dd3fc; background: rgba(56, 189, 248, 0.12); }
+.conn.error { color: #fca5a5; background: rgba(248, 113, 113, 0.12); }
+.conn-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings { width: 32px; height: 32px; }
+/* --stage-x/--stage-y let edge-to-edge children (the draft tray) cancel the padding. */
+.stage { --stage-x: 28px; --stage-y: 24px; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--stage-y) var(--stage-x); }
 .stage > :deep(.view), .stage > .empty { flex: 1; min-height: 0; }
 .access-status { flex-shrink: 0; }
 .access-spin { animation: access-spin 1.2s linear infinite; }
@@ -354,10 +317,11 @@ watch([view, browseKind, () => session.instance.value?.id, () => state.connectio
 
 @media (max-width: 900px) {
   .shell { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
-  .sidebar { flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-  .nav-group { flex-direction: row; flex-wrap: wrap; }
-  .nav-label, .current-instance { display: none; }
-  .nav-sub { flex-direction: row; margin-left: 0; padding-left: 0; border-left: none; }
-  .sidebar-footer { margin-top: 0; }
+  .sidebar { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px; border-right: none; border-bottom: 1px solid var(--border-subtle); }
+  .switcher { margin-bottom: 0; max-width: 240px; }
+  .nav-item { width: auto; }
+  .nav-label, .nav-space { display: none; }
+  .sidebar-footer { margin-left: auto; padding: 0; border-top: none; }
+  .stage { --stage-x: 16px; --stage-y: 16px; }
 }
 </style>

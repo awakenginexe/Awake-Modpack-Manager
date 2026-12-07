@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { h } from 'vue';
+import { h, type Component } from 'vue';
 import SearchSelect from '../src/components/SearchSelect.vue';
 import VirtualList from '../src/components/VirtualList.vue';
 import HistoryView from '../src/views/HistoryView.vue';
@@ -11,8 +11,11 @@ import { MockBackend } from '../src/backend/mock/MockBackend';
 import { appUpdate, canSelfUpdate, updateNow, workInProgress } from '../src/state/appUpdate';
 import { createSession, SessionKey, type Session } from '../src/state/session';
 import { dialog, settleDialog } from '../src/ui/desktop';
+import App from '../src/App.vue';
+import DraftTray from '../src/components/DraftTray.vue';
+import { addChanges } from '../src/domain/draft';
 
-async function mounted(component: typeof ModsView) {
+async function mounted(component: Component) {
   localStorage.clear();
   const session = createSession(new MockBackend({ stepMs: 1, latencyMs: 0 }), { pollMs: 5 });
   await session.connect();
@@ -231,7 +234,7 @@ describe('handing a pack between the Manager and the Launcher', () => {
 describe('ModsView', () => {
   it('filters to updates, bulk-selects and drafts updates', async () => {
     const { wrapper, session } = await mounted(ModsView);
-    const updatesTab = wrapper.findAll('.seg')[1]!;
+    const updatesTab = wrapper.findAll('.tab')[1]!;
     const expected = Number(updatesTab.find('.count').text());
     await updatesTab.trigger('click');
     await wrapper.find('.row.head input').trigger('change');
@@ -259,10 +262,30 @@ describe('ReviewView', () => {
     session.setDraft({ ...session.draft.value!, changes: [{ kind: 'remove', modKey: mod.key }] });
     await session.validate();
     await flushPromises();
-    const apply = wrapper.find('.apply-row button');
+    const apply = wrapper.find('.apply-card .apply-btn');
     expect(apply.attributes('disabled')).toBeDefined();
-    await wrapper.find('.plan-panel label.check input').setValue(true);
+    await wrapper.find('.apply-card label.check input').setValue(true);
     expect(apply.attributes('disabled')).toBeUndefined();
+  });
+  it('keeps each draft change undoable after the plan is checked', async () => {
+    const { wrapper, session } = await mounted(ReviewView);
+    const [a, b] = session.inventory.value!.mods;
+    session.setDraft({ ...session.draft.value!, changes: [{ kind: 'disable', modKey: a!.key }, { kind: 'disable', modKey: b!.key }] });
+    await session.validate();
+    await flushPromises();
+    expect(wrapper.find('.plan-panel').exists()).toBe(true);
+    const undo = wrapper.findAll('.draft-panel .item button');
+    expect(undo).toHaveLength(2);
+    await undo[0]!.trigger('click');
+    expect(session.draft.value!.changes).toHaveLength(1);
+  });
+  it('starts with Apply disabled and a check-the-plan hint, without error styling', async () => {
+    const { wrapper, session } = await mounted(ReviewView);
+    session.setDraft({ ...session.draft.value!, changes: [{ kind: 'disable', modKey: session.inventory.value!.mods[0]!.key }] });
+    await flushPromises();
+    expect(wrapper.find('.apply-card button.apply-btn').attributes('disabled')).toBeDefined();
+    expect(wrapper.find('.apply-card .hint').text()).toBe('Check the plan to see exactly what will change, including dependencies and conflicts.');
+    expect(wrapper.find('.apply-card .notice.error').exists()).toBe(false);
   });
   it('offers a restricted CurseForge mod as a manual download and takes it out of the draft once the file is added', async () => {
     const { wrapper, session } = await mounted(ReviewView);
@@ -282,6 +305,66 @@ describe('ReviewView', () => {
     await flushPromises();
     expect(panel().exists()).toBe(false);
     expect(session.draft.value!.changes.map((c) => c.kind === 'install' && c.projectId)).toEqual(['cf-999']);
+    wrapper.unmount();
+  });
+});
+
+describe('DraftTray', () => {
+  const updates = (session: Session, n: number) =>
+    session.inventory.value!.mods.slice(0, n).map((m) => ({ kind: 'update' as const, modKey: m.key, targetVersionId: `v-${m.key}` }));
+
+  it('shows an empty draft and cannot open Review', async () => {
+    const { wrapper } = await mounted(DraftTray);
+    expect(wrapper.text()).toContain('Draft is empty');
+    expect(wrapper.find('.tray-review').attributes('disabled')).toBeDefined();
+  });
+
+  it('lists each change and drops one with its ×', async () => {
+    const { wrapper, session } = await mounted(DraftTray);
+    session.setDraft(addChanges(session.draft.value!, updates(session, 2)));
+    await flushPromises();
+    expect(wrapper.findAll('.tray-chip')).toHaveLength(2);
+    await wrapper.find('.tray-chip .chip-x').trigger('click');
+    expect(session.draft.value!.changes).toHaveLength(1);
+  });
+
+  it('asks before discarding and keeps the draft on cancel', async () => {
+    const { wrapper, session } = await mounted(DraftTray);
+    session.setDraft(addChanges(session.draft.value!, updates(session, 1)));
+    await flushPromises();
+    await wrapper.find('.tray-discard').trigger('click');
+    expect(dialog.value).not.toBeNull();
+    settleDialog(false);
+    await flushPromises();
+    expect(session.draft.value!.changes).toHaveLength(1);
+    await wrapper.find('.tray-discard').trigger('click');
+    settleDialog(true);
+    await flushPromises();
+    expect(session.draft.value?.changes.length ?? 0).toBe(0);
+  });
+
+  it('opens Review', async () => {
+    const { wrapper, session } = await mounted(DraftTray);
+    session.setDraft(addChanges(session.draft.value!, updates(session, 1)));
+    await flushPromises();
+    await wrapper.find('.tray-review').trigger('click');
+    expect(wrapper.emitted('navigate')).toEqual([['review']]);
+  });
+});
+
+describe('App sidebar', () => {
+  it('shows instance navigation only while an instance is open', async () => {
+    localStorage.clear();
+    const session = createSession(new MockBackend({ stepMs: 1, latencyMs: 0 }), { pollMs: 5 });
+    await session.connect();
+    const wrapper = mount(App, { global: { provide: { [SessionKey as symbol]: session } } });
+    await flushPromises();
+    expect(wrapper.find('[data-nav="library"]').exists()).toBe(true);
+    expect(wrapper.find('[data-nav="mods"]').exists()).toBe(false);
+    await session.selectInstance('inst-atlas');
+    await flushPromises();
+    expect(wrapper.find('[data-nav="mods"]').exists()).toBe(true);
+    expect(wrapper.find('.switcher').text()).toContain(session.instance.value!.name);
     wrapper.unmount();
   });
 });
